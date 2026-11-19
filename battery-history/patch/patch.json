@@ -1,0 +1,9 @@
+{
+  "author": "jmpx448",
+  "name": "battery-history",
+  "display_name": "Battery: use since unplugged",
+  "version": "1.0.0",
+  "category": "settings",
+  "description": "Shows on the Battery page in Settings a curve of the battery level since the charger was unplugged, with the time on battery, the use so far (% and mAh), the average use per hour and an estimate of the time left. Needs the sfos-battery-history service, installed with this tool's install.sh.",
+  "compatible": ["5.2.0.22"]
+}

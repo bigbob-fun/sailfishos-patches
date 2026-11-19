@@ -1,0 +1,27 @@
+#!/bin/sh
+# Battery history: writes the battery's state to a CSV file for the Battery page in Settings.
+# A row when the charger state changes (checked every minute), otherwise every 5 minutes while
+# the phone is awake; nothing wakes the phone up for it. Rows older than 8 days are dropped.
+#   epoch,percent,charge_uAh,current_uA,status
+# status: Charging, Discharging, Full, Not charging (charger in, ageing protection holds).
+B=/sys/class/power_supply/battery
+DIR=${XDG_DATA_HOME:-$HOME/.local/share}/sfos-battery-history
+CSV=$DIR/battery.csv
+mkdir -p "$DIR"
+last_status=""
+last_write=0
+last_trim=0
+while true; do
+    now=$(date +%s)
+    status=$(cat $B/status 2>/dev/null)
+    if [ "$status" != "$last_status" ] || [ $((now - last_write)) -ge 300 ]; then
+        echo "$now,$(cat $B/capacity),$(cat $B/charge_counter),$(cat $B/current_now),$status" >> "$CSV"
+        last_status=$status
+        last_write=$now
+    fi
+    if [ $((now - last_trim)) -ge 3600 ]; then
+        awk -F, -v min=$((now - 8 * 86400)) '$1 >= min' "$CSV" > "$CSV.tmp" && mv "$CSV.tmp" "$CSV"
+        last_trim=$now
+    fi
+    sleep 60
+done

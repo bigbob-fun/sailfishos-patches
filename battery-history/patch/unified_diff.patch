@@ -1,0 +1,15 @@
+--- a/usr/share/jolla-settings/pages/battery/mainpage.qml
++++ b/usr/share/jolla-settings/pages/battery/mainpage.qml
+@@ -226,6 +226,12 @@
+                 description: qsTrId("settings_battery-la-apply-charging-thresholds-after-full_description")
+                 onClicked: forcedChargingIsActive = !forcedChargingIsActive
+             }
++
++            // Patch battery-history: the battery level since unplugged (sfos-battery-history package)
++            Loader {
++                width: parent.width
++                source: "file:///usr/share/sfos-battery-history/BatteryHistory.qml"
++            }
+         }
+     }
+ 

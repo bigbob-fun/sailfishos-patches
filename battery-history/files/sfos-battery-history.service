@@ -1,0 +1,11 @@
+[Unit]
+Description=Battery history for the Battery page in Settings
+After=post-user-session.target
+
+[Service]
+ExecStart=/usr/bin/sfos-battery-history
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=post-user-session.target
