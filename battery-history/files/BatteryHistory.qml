@@ -262,14 +262,17 @@ Column {
             text: root.clock(root.startTime)
         }
         Label {
+            id: nowLabel
             x: Math.max(0, Math.min(chart.plotWidth - width, chart.px(root.endTime) - width / 2))
             anchors { top: parent.bottom; topMargin: Theme.paddingSmall }
-            visible: root.showEstimate
+            // Hidden if it would cover the "left" label; the white line still shows now.
+            visible: root.showEstimate && x + width + Theme.paddingMedium <= endLabel.x
             font.pixelSize: Theme.fontSizeExtraSmall
             color: Theme.primaryColor
             text: tr("nyt", "now")
         }
         Label {
+            id: endLabel
             x: chart.plotWidth - width
             anchors { top: parent.bottom; topMargin: Theme.paddingSmall }
             font.pixelSize: Theme.fontSizeExtraSmall
