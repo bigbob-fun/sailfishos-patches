@@ -62,7 +62,13 @@ reconnect_all() {
 }
 reconnect() {
     # Bluetooth on and the adapter appearing can both fire: a second round would page in parallel.
-    mkdir "$LOCK" 2>/dev/null || return 0
+    # Wait for a running round instead of giving up: its device list may be stale (a headset that
+    # was still connected when it started), so this round must still run with a fresh list.
+    i=0
+    until mkdir "$LOCK" 2>/dev/null; do
+        i=$((i + 1)); [ "$i" -ge 180 ] && { log "previous round still running after 180 s, skipped"; return 0; }
+        sleep 1
+    done
     reconnect_all
     rmdir "$LOCK"
 }
