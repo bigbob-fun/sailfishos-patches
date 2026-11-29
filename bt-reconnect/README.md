@@ -16,13 +16,29 @@ This user service fixes both:
 - **Known headsets are connected** when Bluetooth is turned on, after the phone starts and when the
   adapter appears: paired, trusted devices that are headsets or speakers and offer audio
   (A2DP, HFP or HSP), three tries each. Computers are skipped even if they offer audio. A headset
-  that is not nearby just fails after the tries.
+  that is not nearby just fails after the tries. Devices are tried one at a time, one try per device
+  and round: the controller pages only one device at a time, so a car kit that is out of range would
+  otherwise make the headset fail too.
 
 No root is needed at run time: the user may set *Connectable* and connect devices over D-Bus.
 What it did is logged in `~/.local/state/bt-reconnect.log` (the user cannot read the journal).
 
 To check by hand:
 `busctl get-property org.bluez /org/bluez/hci1 org.bluez.Adapter1 Connectable`.
+
+## Headset forgets the pairing: switch off "Send incoming pairing requests to AppSupport"
+
+If a headset sometimes has to be removed and paired again (Settings shows it as paired, but
+connecting fails with `br-connection-key-missing`), check *Settings > Bluetooth > Send incoming
+pairing requests to AppSupport*. This service cannot fix that case; switch the setting off.
+
+With the setting on (`PairTargetAppSupport=true` in `/etc/appsupport-bridge-bt.conf`), the AppSupport
+bridge can hand the headset's own reconnection to the Android Bluetooth stack instead of BlueZ, even
+though the headset is paired with Sailfish only. Android has no link key for it, authentication fails
+with `HCI_ERR_KEY_MISSING`, and many headsets then delete their pairing. With the setting off, the
+same reconnection goes to BlueZ and the pairing is kept. Pairings started by an Android app are still
+routed to Android. Details:
+[forum post](https://forum.sailfishos.org/t/37140/5).
 
 ## Files
 
