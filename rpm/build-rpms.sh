@@ -14,6 +14,7 @@ NFC_WIFI_VERSION=1.1.0
 VPN_AUTO_VERSION=1.0.0
 BT_SBC_XQ_VERSION=1.0.0
 BT_RECONNECT_VERSION=1.0.0
+BATTERY_HISTORY_VERSION=1.0.0
 mkdir -p "$DIST"
 
 build() { # spec-file
@@ -314,6 +315,51 @@ ln -s ../bt-reconnect.service %{buildroot}/usr/lib/systemd/user/post-user-sessio
 /usr/lib/systemd/user/post-user-session.target.wants/bt-reconnect.service
 EOF2
     ;;
+    battery-history) cat <<EOF2
+Name:       sfos-battery-history
+Version:    $BATTERY_HISTORY_VERSION
+Release:    1
+Summary:    Battery use since unplugged, as a curve on the Battery page
+License:    MIT
+URL:        https://github.com/jmpx448/sailfishos-patches
+BuildArch:  noarch
+Requires:   patchmanager
+
+%description
+A user service logs the battery level, and the included Patchmanager patch
+"Battery: use since unplugged" shows it on the Battery page in Settings: a
+curve since the charger was unplugged, the time on battery, the use so far
+(% and mAh), the average use per hour and an estimate of the time left.
+Enable the patch in Settings > Patchmanager after installing. Afterwards, as
+the user: systemctl --user daemon-reload &&
+systemctl --user start sfos-battery-history
+
+%install
+S=%{src}/battery-history
+install -D -m 755 \$S/files/sfos-battery-history %{buildroot}/usr/bin/sfos-battery-history
+install -D -m 644 \$S/files/sfos-battery-history.service %{buildroot}/usr/lib/systemd/user/sfos-battery-history.service
+install -d %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants
+ln -s ../sfos-battery-history.service %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants/sfos-battery-history.service
+install -D -m 644 \$S/files/BatteryHistory.qml %{buildroot}/usr/share/sfos-battery-history/BatteryHistory.qml
+install -D -m 644 \$S/patch/patch.json %{buildroot}/usr/share/patchmanager/patches/battery-history/patch.json
+install -D -m 644 \$S/patch/unified_diff.patch %{buildroot}/usr/share/patchmanager/patches/battery-history/unified_diff.patch
+
+%preun
+if [ "\$1" -eq 0 ] && [ -x /usr/sbin/patchmanager ]; then
+    /usr/sbin/patchmanager -u battery-history || true
+fi
+
+%files
+/usr/bin/sfos-battery-history
+/usr/lib/systemd/user/sfos-battery-history.service
+/usr/lib/systemd/user/post-user-session.target.wants/sfos-battery-history.service
+%dir /usr/share/sfos-battery-history
+/usr/share/sfos-battery-history/BatteryHistory.qml
+%dir /usr/share/patchmanager/patches/battery-history
+/usr/share/patchmanager/patches/battery-history/patch.json
+/usr/share/patchmanager/patches/battery-history/unified_diff.patch
+EOF2
+    ;;
     *) echo "unknown: $1" >&2; return 1 ;;
     esac
 }
@@ -324,7 +370,7 @@ if [ ${#ITEMS[@]} -eq 0 ]; then
         n=$(basename "$d")
         [ -f "$d/patch.json" ] && [ -f "$d/unified_diff.patch" ] && ITEMS+=("$n")
     done
-    ITEMS+=(tailscale-toggle dnd-schedule nfc-wifi vpn-auto bt-sbc-xq bt-reconnect)
+    ITEMS+=(tailscale-toggle dnd-schedule nfc-wifi vpn-auto bt-sbc-xq bt-reconnect battery-history)
 fi
 SPECS=$(mktemp -d)
 trap 'rm -rf "$SPECS" "$DIST/build" "$DIST/buildroot"' EXIT

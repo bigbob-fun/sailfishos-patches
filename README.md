@@ -25,6 +25,7 @@ Written for and tested on a Jolla phone with Sailfish OS 5.2.0.22.
 | [Do not disturb schedule](dnd-schedule/) | Turns do not disturb on and off on a schedule (days, start and end), from a Settings page. Optionally keeps the Inari Blue LED and an Amazfish watch quiet and turns Bluetooth off meanwhile. Installed with its own `install.sh`. |
 | [Automatic VPN](vpn-auto/) | Keeps the VPN off on trusted Wi-Fi networks, such as the home network, and on everywhere else (mobile data, other Wi-Fi networks), from a Settings page. A trusted network is recognised by its name and its router's hardware address. Installed with its own `install.sh`. |
 | [SBC XQ for Bluetooth headphones](bt-sbc-xq/) | Switches Bluetooth headphones from plain SBC to SBC XQ (552 kbit/s instead of about 330) on every connection, the best quality Sailfish OS 5.2 offers them. A top menu switch turns it on and off. Installed with its own `install.sh`. |
+| [Battery: use since unplugged](battery-history/) | Shows on the Battery page in Settings a curve of the battery level since the charger was unplugged, with the time on battery, the use so far (% and mAh), the average use per hour and an estimate of the time left. A small user service logs the level; a Patchmanager patch shows it. Installed with its own `install.sh`. |
 | [Reconnect Bluetooth headsets](bt-reconnect/) | Lets paired headsets reconnect by themselves when they are switched on (Sailfish OS 5.2 turns the adapter's Connectable off at every Bluetooth power-on), and connects them when Bluetooth is turned on, like Android. Installed with its own `install.sh`. |
 | [Wi-Fi from an NFC tag or QR code](nfc-wifi/) | Touching an NFC tag with a Wi-Fi network, or reading a Wi-Fi QR code with the Camera, asks whether to connect and adds the network. The Camera's QR page hides the password. Handler in the home screen plus a small Patchmanager patch; installed with its own `install.sh`. |
 
@@ -41,7 +42,7 @@ rpm -Uvh sfos-patch-topmenu-clock-1.0.1-1.noarch.rpm
 
 - **Patches** (`sfos-patch-<name>`) need Patchmanager. After installing, enable the patch in
   Settings → Patchmanager. Removing the package (`rpm -e`) unapplies the patch first.
-- **Tools** (`sfos-tailscale-toggle`, `sfos-dnd-schedule`): afterwards, as the user,
+- **Tools** (`sfos-tailscale-toggle`, `sfos-dnd-schedule` and the others): afterwards, as the user,
   `systemctl --user daemon-reload` (see each tool's README for what else to start).
 
 `rpm/build-rpms.sh` builds them into `dist/` (needs `rpmbuild`; xz payload, as the phone's rpm 4.16
