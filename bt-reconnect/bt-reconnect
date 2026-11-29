@@ -15,13 +15,22 @@
 AUDIO='0000110b-|0000111e-|00001108-|0000110d-'   # A2DP sink, HFP HF, HSP HS, A2DP
 LOG="$HOME/.local/state/bt-reconnect.log"
 LOCK="$HOME/.local/state/bt-reconnect.lock"   # one reconnect round at a time
+AGAIN="$HOME/.local/state/bt-reconnect.again" # another round asked for while one runs
 mkdir -p "${LOG%/*}"
 log() {
     echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"
     [ "$(wc -l < "$LOG")" -gt 500 ] && { tail -n 250 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
 }
 get() { busctl get-property org.bluez "$1" "$2" "$3" 2>/dev/null; }
-adapter() { busctl tree org.bluez --list 2>/dev/null | grep -E '^/org/bluez/hci[0-9]+$' | head -1; }
+# The adapter with paired devices: while Bluetooth is turned on, BlueZ can show another adapter
+# (hci0 next to hci1 on the Jolla Phone 2026) for a moment. Without devices anywhere, the first one.
+adapter() {
+    t=$(busctl tree org.bluez --list 2>/dev/null)
+    for a in $(echo "$t" | grep -E '^/org/bluez/hci[0-9]+$'); do
+        echo "$t" | grep -q "^$a/dev_" && { echo "$a"; return; }
+    done
+    echo "$t" | grep -E '^/org/bluez/hci[0-9]+$' | head -1
+}
 powered() { [ "$(get "$A" org.bluez.Adapter1 Powered)" = "b true" ]; }
 
 fix() {
@@ -33,8 +42,24 @@ fix() {
 }
 name() { get "$1" org.bluez.Device1 Alias | cut -d' ' -f2-; }
 connected() { [ "$(get "$1" org.bluez.Device1 Connected)" = "b true" ]; }
+# Connect() to a device out of range can block for over a minute (70 s measured on a Jolla Phone
+# 2026, longer than busctl's --timeout). Give it 25 s, or less when a newer round is asked for, then
+# cancel it with Disconnect(), so that BlueZ stops paging and the next device can be tried.
+connect_dev() {
+    busctl --timeout=90 call org.bluez "$1" org.bluez.Device1 Connect >/dev/null 2>&1 &
+    p=$!; t=0
+    while kill -0 "$p" 2>/dev/null; do
+        if [ "$t" -ge 25 ] || [ -e "$AGAIN" ] || ! powered; then
+            busctl call org.bluez "$1" org.bluez.Device1 Disconnect >/dev/null 2>&1
+            kill "$p" 2>/dev/null; break
+        fi
+        sleep 1; t=$((t + 1))
+    done
+    wait "$p" 2>/dev/null
+}
 reconnect_all() {
     sleep 3   # a headset that connects by itself comes first
+    A=$(adapter)   # again: a waiting round may have been asked for by another adapter event
     list=
     for d in $(busctl tree org.bluez --list 2>/dev/null | grep -E "^$A/dev_[0-9A-F_]+\$"); do
         [ "$(get "$d" org.bluez.Device1 Paired)" = "b true" ] || continue
@@ -51,7 +76,10 @@ reconnect_all() {
         left=
         for d in $list; do
             powered || return 0
-            connected "$d" || busctl --timeout=30 call org.bluez "$d" org.bluez.Device1 Connect >/dev/null 2>&1
+            # A newer request: start again with a fresh list now instead of finishing the tries of
+            # this one.
+            [ -e "$AGAIN" ] && return 0
+            connected "$d" || connect_dev "$d"
             if connected "$d"; then log "$(name "$d") connected (try $i)"; else left="$left $d"; fi
         done
         list=$left
@@ -61,20 +89,24 @@ reconnect_all() {
     for d in $list; do log "$(name "$d") did not connect (not nearby?)"; done
 }
 reconnect() {
-    # Bluetooth on and the adapter appearing can both fire: a second round would page in parallel.
-    # Wait for a running round instead of giving up: its device list may be stale (a headset that
-    # was still connected when it started), so this round must still run with a fresh list.
-    i=0
-    until mkdir "$LOCK" 2>/dev/null; do
-        i=$((i + 1)); [ "$i" -ge 180 ] && { log "previous round still running after 180 s, skipped"; return 0; }
-        sleep 1
+    # Bluetooth on and the adapter appearing can both fire, several times for one switch-on (five
+    # events on a Jolla Phone 2026). Only one round pages at a time, and at most one more waits:
+    # a request during a round only marks that another round is needed, and the running round then
+    # makes one more with a fresh device list (a headset that was still connected when it started
+    # is in it). Checked again after the lock is released, so a request at that moment is not lost.
+    touch "$AGAIN"
+    while [ -e "$AGAIN" ]; do
+        mkdir "$LOCK" 2>/dev/null || return 0
+        while [ -e "$AGAIN" ]; do
+            rm -f "$AGAIN"
+            reconnect_all
+        done
+        rmdir "$LOCK"
     done
-    reconnect_all
-    rmdir "$LOCK"
 }
-on_power() { sleep 1; fix; reconnect & }
+on_power() { sleep 1; A=$(adapter); fix; reconnect & }
 
-rmdir "$LOCK" 2>/dev/null   # left over if the service was killed during a round
+rmdir "$LOCK" 2>/dev/null; rm -f "$AGAIN"   # left over if the service was killed during a round
 log "started"
 i=0
 until A=$(adapter) && [ -n "$A" ]; do
@@ -90,7 +122,7 @@ while read -r line; do
     case "$line" in
         *'member=InterfacesAdded'*) added=1 ;;
         *'object path "/org/bluez/hci'*) n=${line#*\"}; n=${n%\"*}
-            case "$n" in */*/*/*/*) ;; *) [ "$added" = 1 ] && { A=$n; log "adapter $A appeared"; on_power; } ;; esac
+            case "$n" in */*/*/*/*) ;; *) [ "$added" = 1 ] && { log "adapter $n appeared"; on_power; } ;; esac
             added=0 ;;
         *'string "Powered"'*) prop=Powered ;;
         *'string "Connectable"'*) prop=Connectable ;;
