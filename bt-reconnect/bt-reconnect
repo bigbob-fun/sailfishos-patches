@@ -1,0 +1,83 @@
+#!/bin/sh
+# Lets paired Bluetooth headsets reconnect on Sailfish OS 5.2 (Jolla Phone 2026).
+#
+# BlueZ 5.87 turns the adapter's Connectable off at every Bluetooth power-on and relies on the
+# kernel accept list for bonded devices. On this phone that does not let them in: a headset that is
+# switched on never reaches the phone, and nothing reconnects known headsets when Bluetooth is
+# turned on again. https://forum.sailfishos.org/t/37140
+#
+# 1) Keeps Adapter1.Connectable on while Bluetooth is on. Discoverable is left as it is, so the
+#    phone does not become visible.
+# 2) When Bluetooth is turned on (and when the adapter appears), connects paired, trusted
+#    headsets and speakers (Icon audio-*) that are not connected, like Android does. One out of
+#    range just fails after a few tries. Computers are skipped even if they offer audio.
+AUDIO='0000110b-|0000111e-|00001108-|0000110d-'   # A2DP sink, HFP HF, HSP HS, A2DP
+LOG="$HOME/.local/state/bt-reconnect.log"
+mkdir -p "${LOG%/*}"
+log() {
+    echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"
+    [ "$(wc -l < "$LOG")" -gt 500 ] && { tail -n 250 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; }
+}
+get() { busctl get-property org.bluez "$1" "$2" "$3" 2>/dev/null; }
+adapter() { busctl tree org.bluez --list 2>/dev/null | grep -E '^/org/bluez/hci[0-9]+$' | head -1; }
+powered() { [ "$(get "$A" org.bluez.Adapter1 Powered)" = "b true" ]; }
+
+fix() {
+    powered || return 0
+    [ "$(get "$A" org.bluez.Adapter1 Connectable)" = "b false" ] || return 0
+    if busctl set-property org.bluez "$A" org.bluez.Adapter1 Connectable b true 2>&1; then
+        log "Connectable was off -> $(get "$A" org.bluez.Adapter1 Connectable)"
+    fi
+}
+reconnect_one() {
+    d=$1; n=$(get "$d" org.bluez.Device1 Alias | cut -d' ' -f2-)
+    for i in 1 2 3; do
+        powered || return 0
+        [ "$(get "$d" org.bluez.Device1 Connected)" = "b true" ] && { log "$n connected (try $i)"; return 0; }
+        busctl --timeout=30 call org.bluez "$d" org.bluez.Device1 Connect >/dev/null 2>&1
+        sleep 5
+    done
+    if [ "$(get "$d" org.bluez.Device1 Connected)" = "b true" ]; then log "$n connected"
+    else log "$n did not connect (not nearby?)"; fi
+}
+reconnect() {
+    sleep 3   # a headset that connects by itself comes first
+    for d in $(busctl tree org.bluez --list 2>/dev/null | grep -E "^$A/dev_[0-9A-F_]+\$"); do
+        [ "$(get "$d" org.bluez.Device1 Paired)" = "b true" ] || continue
+        [ "$(get "$d" org.bluez.Device1 Trusted)" = "b true" ] || continue
+        [ "$(get "$d" org.bluez.Device1 Connected)" = "b false" ] || continue
+        case "$(get "$d" org.bluez.Device1 Icon)" in *'"audio-'*) ;; *) continue ;; esac
+        get "$d" org.bluez.Device1 UUIDs | grep -qiE "$AUDIO" || continue
+        reconnect_one "$d" &
+    done
+    wait
+}
+on_power() { sleep 1; fix; reconnect & }
+
+log "started"
+i=0
+until A=$(adapter) && [ -n "$A" ]; do
+    i=$((i + 1)); [ $((i % 60)) -eq 0 ] && log "waiting for the Bluetooth adapter (${i}x5 s)"
+    sleep 5
+done
+log "adapter $A"
+on_power
+dbus-monitor --system \
+    "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.bluez.Adapter1'" \
+    "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'" |
+while read -r line; do
+    case "$line" in
+        *'member=InterfacesAdded'*) added=1 ;;
+        *'object path "/org/bluez/hci'*) n=${line#*\"}; n=${n%\"*}
+            case "$n" in */*/*/*/*) ;; *) [ "$added" = 1 ] && { A=$n; log "adapter $A appeared"; on_power; } ;; esac
+            added=0 ;;
+        *'string "Powered"'*) prop=Powered ;;
+        *'string "Connectable"'*) prop=Connectable ;;
+        *'string "'*) prop= ;;
+        *'variant'*'boolean true'*) [ "$prop" = Powered ] && { log "Bluetooth on"; on_power; }; prop= ;;
+        *'variant'*'boolean false'*) [ "$prop" = Connectable ] && { sleep 1; fix; }; prop= ;;
+        *'signal '*) added=0; prop= ;;
+    esac
+done
+log "dbus-monitor ended"
+exit 1

@@ -13,6 +13,7 @@ DND_SCHEDULE_VERSION=1.1.0
 NFC_WIFI_VERSION=1.1.0
 VPN_AUTO_VERSION=1.0.0
 BT_SBC_XQ_VERSION=1.0.0
+BT_RECONNECT_VERSION=1.0.0
 mkdir -p "$DIST"
 
 build() { # spec-file
@@ -282,6 +283,37 @@ fi
 /usr/share/patchmanager/patches/nfc-wifi/unified_diff.patch
 EOF2
     ;;
+    bt-reconnect) cat <<EOF2
+Name:       sfos-bt-reconnect
+Version:    $BT_RECONNECT_VERSION
+Release:    1
+Summary:    Reconnect paired Bluetooth headsets
+License:    MIT
+URL:        https://github.com/jmpx448/sailfishos-patches
+BuildArch:  noarch
+Requires:   bluez5
+Requires:   dbus
+
+%description
+Keeps the Bluetooth adapter connectable while Bluetooth is on, so paired
+headsets can reconnect when they are switched on (BlueZ 5.87 turns it off at
+every power-on), and connects paired headsets and speakers when Bluetooth is
+turned on. Afterwards, as the user: systemctl --user daemon-reload &&
+systemctl --user start bt-reconnect
+
+%install
+S=%{src}/bt-reconnect
+install -D -m 755 \$S/bt-reconnect %{buildroot}/usr/bin/bt-reconnect
+install -D -m 644 \$S/bt-reconnect.service %{buildroot}/usr/lib/systemd/user/bt-reconnect.service
+install -d %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants
+ln -s ../bt-reconnect.service %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants/bt-reconnect.service
+
+%files
+/usr/bin/bt-reconnect
+/usr/lib/systemd/user/bt-reconnect.service
+/usr/lib/systemd/user/post-user-session.target.wants/bt-reconnect.service
+EOF2
+    ;;
     *) echo "unknown: $1" >&2; return 1 ;;
     esac
 }
@@ -292,7 +324,7 @@ if [ ${#ITEMS[@]} -eq 0 ]; then
         n=$(basename "$d")
         [ -f "$d/patch.json" ] && [ -f "$d/unified_diff.patch" ] && ITEMS+=("$n")
     done
-    ITEMS+=(tailscale-toggle dnd-schedule nfc-wifi vpn-auto bt-sbc-xq)
+    ITEMS+=(tailscale-toggle dnd-schedule nfc-wifi vpn-auto bt-sbc-xq bt-reconnect)
 fi
 SPECS=$(mktemp -d)
 trap 'rm -rf "$SPECS" "$DIST/build" "$DIST/buildroot"' EXIT

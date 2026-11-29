@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconnect paired Bluetooth headsets
+
+[Service]
+ExecStart=/usr/bin/bt-reconnect
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=post-user-session.target
