@@ -6,12 +6,11 @@
 # switched on never reaches the phone, and nothing reconnects known headsets when Bluetooth is
 # turned on again. https://forum.sailfishos.org/t/37140
 #
-# 1) Keeps Adapter1.Connectable on while Bluetooth is on. Discoverable is left as it is, so the
-#    phone does not become visible.
-# 2) When Bluetooth is turned on (and when the adapter appears), connects paired, trusted
-#    headsets and speakers (Icon audio-*) that are not connected, like Android does, one device at
-#    a time. One out of range just fails after a few tries. Computers are skipped even if they offer
-#    audio.
+# Connectable is kept on by the system service bt-connectable (root): bluetoothd does not let the
+# user change adapter properties (AuthFailed).
+# When Bluetooth is turned on (and when the adapter appears), connects paired, trusted
+# headsets and speakers (Icon audio-*) that are not connected, like Android does, one device at a
+# time. One out of range just fails after a few tries. Computers are skipped even if they offer audio.
 AUDIO='0000110b-|0000111e-|00001108-|0000110d-'   # A2DP sink, HFP HF, HSP HS, A2DP
 LOG="$HOME/.local/state/bt-reconnect.log"
 LOCK="$HOME/.local/state/bt-reconnect.lock"   # one reconnect round at a time
@@ -29,17 +28,11 @@ adapter() {
     for a in $(echo "$t" | grep -E '^/org/bluez/hci[0-9]+$'); do
         echo "$t" | grep -q "^$a/dev_" && { echo "$a"; return; }
     done
+    [ "$1" = paired ] && return 1
     echo "$t" | grep -E '^/org/bluez/hci[0-9]+$' | head -1
 }
 powered() { [ "$(get "$A" org.bluez.Adapter1 Powered)" = "b true" ]; }
 
-fix() {
-    powered || return 0
-    [ "$(get "$A" org.bluez.Adapter1 Connectable)" = "b false" ] || return 0
-    if busctl set-property org.bluez "$A" org.bluez.Adapter1 Connectable b true 2>&1; then
-        log "Connectable was off -> $(get "$A" org.bluez.Adapter1 Connectable)"
-    fi
-}
 name() { get "$1" org.bluez.Device1 Alias | cut -d' ' -f2-; }
 connected() { [ "$(get "$1" org.bluez.Device1 Connected)" = "b true" ]; }
 # Connect() to a device out of range can block for over a minute (70 s measured on a Jolla Phone
@@ -59,7 +52,14 @@ connect_dev() {
 }
 reconnect_all() {
     sleep 3   # a headset that connects by itself comes first
-    A=$(adapter)   # again: a waiting round may have been asked for by another adapter event
+    # Again: a waiting round may have been asked for by another adapter event. Right after the
+    # adapters appear again, the one with the paired devices may not list them yet: wait up to 10 s
+    # for it instead of taking the first adapter (a transient hci0 without devices).
+    i=0
+    until A=$(adapter paired); do
+        i=$((i + 1)); [ "$i" -ge 10 ] && { A=$(adapter); break; }
+        sleep 1
+    done
     list=
     for d in $(busctl tree org.bluez --list 2>/dev/null | grep -E "^$A/dev_[0-9A-F_]+\$"); do
         [ "$(get "$d" org.bluez.Device1 Paired)" = "b true" ] || continue
@@ -104,7 +104,7 @@ reconnect() {
         rmdir "$LOCK"
     done
 }
-on_power() { sleep 1; A=$(adapter); fix; reconnect & }
+on_power() { sleep 1; A=$(adapter); reconnect & }
 
 rmdir "$LOCK" 2>/dev/null; rm -f "$AGAIN"   # left over if the service was killed during a round
 log "started"
@@ -125,10 +125,8 @@ while read -r line; do
             case "$n" in */*/*/*/*) ;; *) [ "$added" = 1 ] && { log "adapter $n appeared"; on_power; } ;; esac
             added=0 ;;
         *'string "Powered"'*) prop=Powered ;;
-        *'string "Connectable"'*) prop=Connectable ;;
         *'string "'*) prop= ;;
         *'variant'*'boolean true'*) [ "$prop" = Powered ] && { log "Bluetooth on"; on_power; }; prop= ;;
-        *'variant'*'boolean false'*) [ "$prop" = Connectable ] && { sleep 1; fix; }; prop= ;;
         *'signal '*) added=0; prop= ;;
     esac
 done

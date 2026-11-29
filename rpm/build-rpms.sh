@@ -13,7 +13,7 @@ DND_SCHEDULE_VERSION=1.1.0
 NFC_WIFI_VERSION=1.1.0
 VPN_AUTO_VERSION=1.0.0
 BT_SBC_XQ_VERSION=1.0.0
-BT_RECONNECT_VERSION=1.1.2
+BT_RECONNECT_VERSION=1.2.0
 BATTERY_HISTORY_VERSION=1.0.0
 mkdir -p "$DIST"
 
@@ -296,11 +296,13 @@ Requires:   bluez5
 Requires:   dbus
 
 %description
-Keeps the Bluetooth adapter connectable while Bluetooth is on, so paired
+Keeps the Bluetooth adapters connectable while Bluetooth is on, so paired
 headsets can reconnect when they are switched on (BlueZ 5.87 turns it off at
-every power-on), and connects paired headsets and speakers when Bluetooth is
-turned on. Afterwards, as the user: systemctl --user daemon-reload &&
-systemctl --user start bt-reconnect
+every power-on), with a small system service (bt-connectable, root: bluetoothd
+allows only root and "privileged" to change it), and connects paired headsets
+and speakers when Bluetooth is turned on (user service bt-reconnect).
+Afterwards, as the user: systemctl --user daemon-reload &&
+systemctl --user restart bt-reconnect
 
 %install
 S=%{src}/bt-reconnect
@@ -308,11 +310,28 @@ install -D -m 755 \$S/bt-reconnect %{buildroot}/usr/bin/bt-reconnect
 install -D -m 644 \$S/bt-reconnect.service %{buildroot}/usr/lib/systemd/user/bt-reconnect.service
 install -d %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants
 ln -s ../bt-reconnect.service %{buildroot}/usr/lib/systemd/user/post-user-session.target.wants/bt-reconnect.service
+install -D -m 755 \$S/bt-connectable %{buildroot}/usr/bin/bt-connectable
+install -D -m 644 \$S/bt-connectable.service %{buildroot}/usr/lib/systemd/system/bt-connectable.service
+install -d %{buildroot}/usr/lib/systemd/system/bluetooth.service.wants
+ln -s ../bt-connectable.service %{buildroot}/usr/lib/systemd/system/bluetooth.service.wants/bt-connectable.service
+
+%post
+systemctl daemon-reload >/dev/null 2>&1 || :
+systemctl restart bt-connectable >/dev/null 2>&1 || :
+
+%preun
+if [ \$1 -eq 0 ]; then systemctl stop bt-connectable >/dev/null 2>&1 || :; fi
+
+%postun
+systemctl daemon-reload >/dev/null 2>&1 || :
 
 %files
 /usr/bin/bt-reconnect
 /usr/lib/systemd/user/bt-reconnect.service
 /usr/lib/systemd/user/post-user-session.target.wants/bt-reconnect.service
+/usr/bin/bt-connectable
+/usr/lib/systemd/system/bt-connectable.service
+/usr/lib/systemd/system/bluetooth.service.wants/bt-connectable.service
 EOF2
     ;;
     battery-history) cat <<EOF2

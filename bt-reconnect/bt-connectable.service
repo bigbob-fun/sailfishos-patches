@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep Bluetooth adapters connectable for paired headsets
+After=bluetooth.service
+PartOf=bluetooth.service
+
+[Service]
+ExecStart=/usr/bin/bt-connectable
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=bluetooth.service
