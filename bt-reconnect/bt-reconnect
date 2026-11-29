@@ -9,10 +9,12 @@
 # 1) Keeps Adapter1.Connectable on while Bluetooth is on. Discoverable is left as it is, so the
 #    phone does not become visible.
 # 2) When Bluetooth is turned on (and when the adapter appears), connects paired, trusted
-#    headsets and speakers (Icon audio-*) that are not connected, like Android does. One out of
-#    range just fails after a few tries. Computers are skipped even if they offer audio.
+#    headsets and speakers (Icon audio-*) that are not connected, like Android does, one device at
+#    a time. One out of range just fails after a few tries. Computers are skipped even if they offer
+#    audio.
 AUDIO='0000110b-|0000111e-|00001108-|0000110d-'   # A2DP sink, HFP HF, HSP HS, A2DP
 LOG="$HOME/.local/state/bt-reconnect.log"
+LOCK="$HOME/.local/state/bt-reconnect.lock"   # one reconnect round at a time
 mkdir -p "${LOG%/*}"
 log() {
     echo "$(date '+%m-%d %H:%M:%S') $*" >> "$LOG"
@@ -29,31 +31,44 @@ fix() {
         log "Connectable was off -> $(get "$A" org.bluez.Adapter1 Connectable)"
     fi
 }
-reconnect_one() {
-    d=$1; n=$(get "$d" org.bluez.Device1 Alias | cut -d' ' -f2-)
-    for i in 1 2 3; do
-        powered || return 0
-        [ "$(get "$d" org.bluez.Device1 Connected)" = "b true" ] && { log "$n connected (try $i)"; return 0; }
-        busctl --timeout=30 call org.bluez "$d" org.bluez.Device1 Connect >/dev/null 2>&1
-        sleep 5
-    done
-    if [ "$(get "$d" org.bluez.Device1 Connected)" = "b true" ]; then log "$n connected"
-    else log "$n did not connect (not nearby?)"; fi
-}
-reconnect() {
+name() { get "$1" org.bluez.Device1 Alias | cut -d' ' -f2-; }
+connected() { [ "$(get "$1" org.bluez.Device1 Connected)" = "b true" ]; }
+reconnect_all() {
     sleep 3   # a headset that connects by itself comes first
+    list=
     for d in $(busctl tree org.bluez --list 2>/dev/null | grep -E "^$A/dev_[0-9A-F_]+\$"); do
         [ "$(get "$d" org.bluez.Device1 Paired)" = "b true" ] || continue
         [ "$(get "$d" org.bluez.Device1 Trusted)" = "b true" ] || continue
-        [ "$(get "$d" org.bluez.Device1 Connected)" = "b false" ] || continue
+        connected "$d" && continue
         case "$(get "$d" org.bluez.Device1 Icon)" in *'"audio-'*) ;; *) continue ;; esac
         get "$d" org.bluez.Device1 UUIDs | grep -qiE "$AUDIO" || continue
-        reconnect_one "$d" &
+        list="$list $d"
     done
-    wait
+    # One device at a time: the controller pages only one device at a time, so connecting several in
+    # parallel lets one that is out of range (a car kit) make the others fail ("InProgress").
+    # One try per device and round, so a missing device delays the others by one page timeout only.
+    for i in 1 2 3; do
+        left=
+        for d in $list; do
+            powered || return 0
+            connected "$d" || busctl --timeout=30 call org.bluez "$d" org.bluez.Device1 Connect >/dev/null 2>&1
+            if connected "$d"; then log "$(name "$d") connected (try $i)"; else left="$left $d"; fi
+        done
+        list=$left
+        [ -n "$list" ] || return 0
+        sleep 5
+    done
+    for d in $list; do log "$(name "$d") did not connect (not nearby?)"; done
+}
+reconnect() {
+    # Bluetooth on and the adapter appearing can both fire: a second round would page in parallel.
+    mkdir "$LOCK" 2>/dev/null || return 0
+    reconnect_all
+    rmdir "$LOCK"
 }
 on_power() { sleep 1; fix; reconnect & }
 
+rmdir "$LOCK" 2>/dev/null   # left over if the service was killed during a round
 log "started"
 i=0
 until A=$(adapter) && [ -n "$A" ]; do
